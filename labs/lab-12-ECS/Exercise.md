@@ -5,6 +5,7 @@
 
 *Figure 1: `r7-alt` built on `public.ecr.aws/nginx/nginx:stable-alpine` and pushed. Registry sizes, local sizes and layer counts for r7 and r7-alt.*
 
+
 I rebuilt the same `dist/` (release r7) on Lab 04's placeholder base image and pushed it as `r7-alt`. I did not change `VERSION` or the Dockerfile: the changed `FROM` line went to `docker build` on standard input only. It was not deployed.
 
 | Tag | Base | Registry size (describe-images) | Local size (docker) | Layers |
