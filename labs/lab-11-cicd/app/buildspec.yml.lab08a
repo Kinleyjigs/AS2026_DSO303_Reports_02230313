@@ -1,0 +1,92 @@
+version: 0.2
+
+env:
+  variables:
+    SERVICE_NAME: "enrolment"
+    ARTIFACT_DIR: "dist"
+
+phases:
+  install:
+    commands:
+      - echo "--- install ---"
+      - python3 --version
+      - sed --version 2>/dev/null | head -1 || echo "BSD sed"
+
+  pre_build:
+    commands:
+      - echo "--- pre_build ---"
+      - test -f VERSION || { echo "VERSION file is missing"; exit 1; }
+      - python3 -m json.tool config/service.json > /dev/null
+      - |
+        python3 -c '
+        import json, sys
+        expected = "enrolment-api"
+        actual = json.load(open("config/service.json")).get("container")
+        if actual != expected:
+            sys.exit("BUILD STOPPED: config/service.json names container %r, expected %r (the name in the ECS task definition)" % (actual, expected))
+        print("container check passed: %s" % actual)
+        '
+      - |
+        grep -q '"port": 80,' config/service.json || {
+          echo "BUILD STOPPED: config/service.json must say \"port\": 80 - the load balancer target group and the task definition both expect port 80. Fix the port in config/service.json and upload again."
+          exit 1
+        }
+      - echo "configuration validated"
+
+  build:
+    commands:
+      - echo "--- build ---"
+      - USMS_RELEASE="$(tr -d '[:space:]' < VERSION)"
+      - BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      - echo "release=$USMS_RELEASE builtAt=$BUILT_AT"
+      - rm -rf "$ARTIFACT_DIR"
+      - mkdir -p "$ARTIFACT_DIR"
+      - cp -R src/. "$ARTIFACT_DIR"/
+      - sed -i.bak -e "s|__RELEASE__|$USMS_RELEASE|g" -e "s|__BUILT_AT__|$BUILT_AT|g" "$ARTIFACT_DIR/index.html"
+      - rm -f "$ARTIFACT_DIR/index.html.bak"
+      - |
+        cat > "$ARTIFACT_DIR/build-metadata.json" << META
+        {
+          "service": "$SERVICE_NAME",
+          "release": "$USMS_RELEASE",
+          "builtAt": "$BUILT_AT",
+          "buildId": "${CODEBUILD_BUILD_ID:-local}",
+          "sourceVersion": "${CODEBUILD_RESOLVED_SOURCE_VERSION:-local}"
+        }
+        META
+      - cp config/service.json "$ARTIFACT_DIR/service.json"
+      - export IMAGE_URI="${IMAGE_URI:-public.ecr.aws/nginx/nginx:stable-alpine}"
+      - |
+        python3 -c '
+        import json, os
+        container = json.load(open("config/service.json"))["container"]
+        entry = {"name": container, "imageUri": os.environ["IMAGE_URI"]}
+        json.dump([entry], open(os.environ["ARTIFACT_DIR"] + "/imagedefinitions.json", "w"))
+        print("imagedefinitions.json:", json.dumps([entry]))
+        '
+
+  post_build:
+    commands:
+      - echo "--- post_build ---"
+      - |
+        TEST_RC=0
+        bash tests/smoke.sh || TEST_RC=$?
+        echo "$TEST_RC" > /tmp/usms-test-exit-status
+        [ "$TEST_RC" -eq 0 ]
+      - ls -l "$ARTIFACT_DIR"
+      - cat "$ARTIFACT_DIR/build-metadata.json"
+    finally:
+      - |
+        printf 'release=%s tests_exit=%s at=%s\n' \
+          "$(tr -d '[:space:]' < VERSION)" \
+          "$(cat /tmp/usms-test-exit-status 2>/dev/null || echo not-run)" \
+          "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$ARTIFACT_DIR/build-summary.txt"
+      - cat "$ARTIFACT_DIR/build-summary.txt"
+
+artifacts:
+  base-directory: dist
+  files:
+    - '**/*'
+
+cache:
+  paths: []

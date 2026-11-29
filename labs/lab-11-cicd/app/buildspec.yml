@@ -4,6 +4,7 @@ env:
   variables:
     SERVICE_NAME: "enrolment"
     ARTIFACT_DIR: "dist"
+    IMAGE_REPO_URI: "nginx"
 
 phases:
   install:
@@ -11,6 +12,7 @@ phases:
       - echo "--- install ---"
       - python3 --version
       - sed --version 2>/dev/null | head -1 || echo "BSD sed"
+      - docker --version || echo "no docker client in this build image"
 
   pre_build:
     commands:
@@ -32,6 +34,18 @@ phases:
           exit 1
         }
       - echo "configuration validated"
+      - USMS_RELEASE="$(tr -d '[:space:]' < VERSION)"
+      - echo "release is $USMS_RELEASE"
+      - |
+        if docker info >/dev/null 2>&1; then
+          echo "docker daemon reachable - this build will build and push an image"
+          aws ecr get-login-password --region "${AWS_REGION_COURSE:-us-east-1}" \
+            | docker login --username AWS --password-stdin "${IMAGE_REPO_URI%%/*}" \
+            || echo "docker login failed - continuing; the image must already exist"
+        else
+          echo "no docker daemon in this build container - skipping the image build"
+          echo "the image must already exist at ${IMAGE_REPO_URI} with this release tag"
+        fi
 
   build:
     commands:
@@ -51,19 +65,25 @@ phases:
           "release": "$USMS_RELEASE",
           "builtAt": "$BUILT_AT",
           "buildId": "${CODEBUILD_BUILD_ID:-local}",
-          "sourceVersion": "${CODEBUILD_RESOLVED_SOURCE_VERSION:-local}"
+          "sourceVersion": "${CODEBUILD_RESOLVED_SOURCE_VERSION:-local}",
+          "imageUri": "${IMAGE_REPO_URI}:$USMS_RELEASE"
         }
         META
       - cp config/service.json "$ARTIFACT_DIR/service.json"
-      - export IMAGE_URI="${IMAGE_URI:-public.ecr.aws/nginx/nginx:stable-alpine}"
       - |
-        python3 -c '
+        if docker info >/dev/null 2>&1; then
+          docker build -t "${IMAGE_REPO_URI}:$USMS_RELEASE" .
+          docker push "${IMAGE_REPO_URI}:$USMS_RELEASE" \
+            || echo "push failed - the deploy stage will use the existing tag"
+        else
+          echo "image build skipped (no docker daemon) - imagedefinitions.json names ${IMAGE_REPO_URI}:$USMS_RELEASE"
+        fi
+      - |
+        IMAGE_URI="${IMAGE_REPO_URI}:$USMS_RELEASE" python3 - > "$ARTIFACT_DIR/imagedefinitions.json" << 'IMGDEF'
         import json, os
-        container = json.load(open("config/service.json"))["container"]
-        entry = {"name": container, "imageUri": os.environ["IMAGE_URI"]}
-        json.dump([entry], open(os.environ["ARTIFACT_DIR"] + "/imagedefinitions.json", "w"))
-        print("imagedefinitions.json:", json.dumps([entry]))
-        '
+        cfg = json.load(open("config/service.json"))
+        print(json.dumps([{"name": cfg["container"], "imageUri": os.environ["IMAGE_URI"]}], indent=2))
+        IMGDEF
 
   post_build:
     commands:
@@ -73,8 +93,8 @@ phases:
         bash tests/smoke.sh || TEST_RC=$?
         echo "$TEST_RC" > /tmp/usms-test-exit-status
         [ "$TEST_RC" -eq 0 ]
+      - cat "$ARTIFACT_DIR/imagedefinitions.json"
       - ls -l "$ARTIFACT_DIR"
-      - cat "$ARTIFACT_DIR/build-metadata.json"
     finally:
       - |
         printf 'release=%s tests_exit=%s at=%s\n' \
