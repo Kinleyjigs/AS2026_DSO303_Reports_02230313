@@ -21,6 +21,7 @@ python3 - "$APP_ABS/$SPEC" "$GEN" << 'PY'
 import sys
 spec_path, out_path = sys.argv[1], sys.argv[2]
 ORDER = ("install", "pre_build", "build", "post_build")
+FINALLY = {}   # phase name -> finally commands (PyYAML parser only)
 
 def with_pyyaml(path):
     import yaml
@@ -29,6 +30,10 @@ def with_pyyaml(path):
     phases = {}
     for name, body in (doc.get("phases") or {}).items():
         phases[name] = list((body or {}).get("commands") or [])
+        # Lab 11 Exercise 2: a phase's finally block runs whether its commands
+        # succeeded or failed. Stored under a separate key, read below.
+        if (body or {}).get("finally"):
+            FINALLY[name] = list(body["finally"])
     return env, phases
 
 def minimal(path):
@@ -111,7 +116,21 @@ for name in ORDER:
     if name not in phases:
         continue
     lines.append('echo "=== phase: %s ==="' % name)
-    lines.extend(phases[name])
+    if name in FINALLY:
+        # Run the commands so a failure does not end the script, run finally
+        # regardless, then fail the phase if the commands failed - the way
+        # CodeBuild treats a finally block (it runs, it does not rescue).
+        # A child bash keeps set -e working; inside "{ ...; } || x" bash ignores it.
+        # Exported env.variables reach the child; plain shell variables do not.
+        lines.append("PHASE_RC=0")
+        lines.append("bash -Eeuo pipefail << '__USMS_PHASE__' || PHASE_RC=$?")
+        lines.extend(phases[name])
+        lines.append("__USMS_PHASE__")
+        lines.append('echo "=== finally: %s ==="' % name)
+        lines.extend(FINALLY[name])
+        lines.append('[ "$PHASE_RC" -eq 0 ] || { echo "phase %s failed (exit $PHASE_RC)"; exit "$PHASE_RC"; }' % name)
+    else:
+        lines.extend(phases[name])
     lines.append("")
 lines.append('echo "=== all phases completed ==="')
 open(out_path, "w").write("\n".join(lines) + "\n")
