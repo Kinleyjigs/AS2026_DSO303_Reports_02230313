@@ -181,7 +181,8 @@ echo "== Dashboard =="
 check "dashboard $DASH exists" \
   'aws cloudwatch list-dashboards --query "DashboardEntries[].DashboardName" --output text | grep -q "$DASH"'
 check "dashboard body is valid JSON" 'dashboard_body | python3 -m json.tool'
-check "dashboard has 5 widgets" 'test "$(dashboard_widgets)" -eq 5'
+# Lab 13 Exercise 2 added a sixth widget (central errors, last 3 hours).
+check "dashboard has 6 widgets" 'test "$(dashboard_widgets)" -eq 6'
 check "no two widgets overlap" 'dashboard_no_overlap'
 
 echo "== X-Ray documents =="
