@@ -18,7 +18,10 @@
   },
   "autoRollbackConfiguration": {
     "enabled": true,
-    "events": ["DEPLOYMENT_FAILURE", "DEPLOYMENT_STOP_ON_ALARM"]
+    "events": [
+      "DEPLOYMENT_FAILURE",
+      "DEPLOYMENT_STOP_ON_ALARM"
+    ]
   },
   "ecsServices": [
     {
@@ -30,11 +33,23 @@
     "targetGroupPairInfoList": [
       {
         "targetGroups": [
-          { "name": "usms-enrolment-tg" },
-          { "name": "usms-enrolment-tg-green" }
+          {
+            "name": "usms-enrolment-tg"
+          },
+          {
+            "name": "usms-enrolment-tg-green"
+          }
         ],
-        "prodTrafficRoute": { "listenerArns": ["<PROD_LISTENER_ARN>"] },
-        "testTrafficRoute": { "listenerArns": ["<TEST_LISTENER_ARN>"] }
+        "prodTrafficRoute": {
+          "listenerArns": [
+            "arn:aws:elasticloadbalancing:us-east-1:000000000000:listener/app/usms-enrolment-alb/32106df8a4bf4866/79e4f6b69b224d86"
+          ]
+        },
+        "testTrafficRoute": {
+          "listenerArns": [
+            "arn:aws:elasticloadbalancing:us-east-1:000000000000:listener/app/usms-enrolment-alb/32106df8a4bf4866/fc8cf72faa6549b3"
+          ]
+        }
       }
     ]
   }

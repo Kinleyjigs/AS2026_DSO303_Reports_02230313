@@ -53,6 +53,17 @@ phases:
       - USMS_RELEASE="$(tr -d '[:space:]' < VERSION)"
       - BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
       - echo "release=$USMS_RELEASE builtAt=$BUILT_AT"
+      # Lab 12 Exercise 2 - immutable tags. A build that pushes gets a tag nobody has
+      # used before: <release>-<CodeBuild build number>, or <release>-local-<timestamp>
+      # on a laptop. A build that cannot push (no docker daemon) must name the release
+      # tag that was pushed by hand, so imagedefinitions.json still names a real image.
+      - |
+        if docker info >/dev/null 2>&1; then
+          IMAGE_TAG="${USMS_RELEASE}-${CODEBUILD_BUILD_NUMBER:-local-$(date -u +%Y%m%d%H%M%S)}"
+        else
+          IMAGE_TAG="$USMS_RELEASE"
+        fi
+        echo "image tag for this build: $IMAGE_TAG"
       - rm -rf "$ARTIFACT_DIR"
       - mkdir -p "$ARTIFACT_DIR"
       - cp -R src/. "$ARTIFACT_DIR"/
@@ -66,20 +77,22 @@ phases:
           "builtAt": "$BUILT_AT",
           "buildId": "${CODEBUILD_BUILD_ID:-local}",
           "sourceVersion": "${CODEBUILD_RESOLVED_SOURCE_VERSION:-local}",
-          "imageUri": "${IMAGE_REPO_URI}:$USMS_RELEASE"
+          "imageUri": "${IMAGE_REPO_URI}:${IMAGE_TAG}"
         }
         META
       - cp config/service.json "$ARTIFACT_DIR/service.json"
       - |
         if docker info >/dev/null 2>&1; then
-          docker build -t "${IMAGE_REPO_URI}:$USMS_RELEASE" .
-          docker push "${IMAGE_REPO_URI}:$USMS_RELEASE" \
-            || echo "push failed - the deploy stage will use the existing tag"
+          docker build -t "${IMAGE_REPO_URI}:${IMAGE_TAG}" .
+          # With immutable tags a failed push means imagedefinitions.json would name an
+          # image that does not exist, so the build must fail rather than continue.
+          docker push "${IMAGE_REPO_URI}:${IMAGE_TAG}" \
+            || { echo "BUILD STOPPED: push of ${IMAGE_TAG} failed"; exit 1; }
         else
-          echo "image build skipped (no docker daemon) - imagedefinitions.json names ${IMAGE_REPO_URI}:$USMS_RELEASE"
+          echo "image build skipped (no docker daemon) - imagedefinitions.json names ${IMAGE_REPO_URI}:${IMAGE_TAG}"
         fi
       - |
-        IMAGE_URI="${IMAGE_REPO_URI}:$USMS_RELEASE" python3 - > "$ARTIFACT_DIR/imagedefinitions.json" << 'IMGDEF'
+        IMAGE_URI="${IMAGE_REPO_URI}:${IMAGE_TAG}" python3 - > "$ARTIFACT_DIR/imagedefinitions.json" << 'IMGDEF'
         import json, os
         cfg = json.load(open("config/service.json"))
         print(json.dumps([{"name": cfg["container"], "imageUri": os.environ["IMAGE_URI"]}], indent=2))
