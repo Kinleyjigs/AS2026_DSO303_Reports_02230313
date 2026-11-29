@@ -56,6 +56,14 @@ services:
       FLOCI_HOSTNAME: floci
       FLOCI_SERVICES_DOCKER_NETWORK: floci-course_default
 
+      # Lab 10 fix: Floci is also attached to the VPC network created in
+      # earlier labs (10.0.0.2), and it was handing that address to Lambda
+      # containers as AWS_LAMBDA_RUNTIME_API. Lambda containers only join
+      # floci-course_default, so they could not reach it and every invoke
+      # timed out. Put Lambda containers on that VPC network as well, so the
+      # address Floci hands out is reachable ("floci" still resolves there).
+      FLOCI_SERVICES_LAMBDA_DOCKER_NETWORK: floci-aws-floci-course-vpc-4566-us-east-1-vpc-7dcf156d
+
       # --- Cap the sidecar port ranges -----------------------------------
       # Floci's defaults are 100 ports each; ~600 published ports makes Docker
       # Desktop very slow to start. These caps keep the commented `ports:`
